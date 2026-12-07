@@ -1,0 +1,179 @@
+---
+title: "Referee Bias in European Club Officiating"
+subtitle: "Are referee biased against players with darker skin tones?"
+author: "Nicholas Hatala"
+date: 12-4-2026
+date-format: long
+format:
+  typst:
+    papersize: us-letter
+    margin:
+      x: 0.75in
+      y: 0.8in
+    columns: 2
+    fontsize: 10pt
+    mainfont: "Libertinus Serif"
+    fig-width: 3.4
+    fig-height: 2.6
+    fig-format: png
+    fig-dpi: 300
+    include-in-header:
+      - text: |
+          #let gold = rgb("#9E7E38")
+          #let charcoal = rgb("#3a3a3a")
+          #show heading: set text(font: ("Helvetica Neue", "Helvetica", "Arial", "DejaVu Sans"), fill: charcoal, weight: "bold")
+          #show heading: it => block(above: 1.3em, below: 0.7em)[#text(size: 11.5pt)[#it.body] #v(-0.55em) #line(length: 100%, stroke: 0.6pt + gold)]
+          #show link: set text(fill: gold)
+          #set par(justify: true)
+          #let pullquote(body) = block(
+            width: 100%, inset: (y: 8pt), above: 1em, below: 1em,
+            stroke: (top: 1pt + gold, bottom: 1pt + gold),
+          )[#set par(justify: false); #text(size: 13pt, style: "italic", fill: gold)[#body]]
+          #let factbox(title, body) = block(
+            width: 100%, inset: 8pt, radius: 3pt, above: 1em, below: 1em,
+            fill: rgb("#f6f1e6"), stroke: (left: 3pt + gold),
+          )[#text(font: ("Helvetica Neue", "Helvetica", "Arial", "DejaVu Sans"), weight: "bold", size: 9.5pt)[#title] #v(-0.3em) #set text(size: 9pt); #body]
+engine: knitr
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| include: false
+library(tidyverse)
+
+soccer_clean <- readRDS("../data/soccer_clean.rds")
+rates_skin   <- readRDS("../data/rates_skin.rds")
+
+theme_set(theme_minimal(base_size = 9))
+gold <- "#9E7E38"
+```
+
+## Introduction
+
+At most levels of professional and amateur soccer, referees can discipline disallowed play by issuing red or yellow cards to offending players. Red cards remove the offending player without replacement, and two yellow cards are the equivalent of a red card. So, officiating can have a large impact on the match's outcome.
+
+In many matches, there are often accusations of bias against referees on numerous dimensions. For example, referees might be biased for or against certain clubs (presumably, clubs that they are fans of or spent time at), nationalities, or managers. One particularly contentious dimension of bias is whether prejudice based on skin tone can be found in soccer officiating.
+
+This article presents an analysis of players and referees in the men's top visions of England, Germany, France, and Spain during the 2012-2013 season to determine whether discrepancies in card discipline can be found on this skin tone characteristic.
+
+## Data
+
+The data used for this analysis includes all those players from the top leagues in the 2012-2013 season. It is important to note that the data is inclusive of these players careers. That is, a player with a 10 year career as-of the 2012-2013 season has 10 years of data included in this data set.
+
+Each case or observation is a player-referee pair, where game-level data (yellow, yellow-red, red cards given, games played within pairs, goals scored, etc.) is summarized to that pair. For this analysis, all cards are summed into a "total cards" variable.
+
+```{=typst}
+#factbox[Cleaned sample size][
+1,419 players, 2,893 referees, 115,457 player-referee pairs
+]
+```
+
+The data also includes player and referee-level data. The measure of skin tone that is used is an average of 2 raters that rate a player's skin tone on a scale of 0 (lightest) to 1 (darkest) based on that player's photo. Two measures of referee bias are also included in the data, mean implicit and explicit metrics based on that referee's country. Additional player-level covariates that are included in the chosen model are league country, position, height, and weight.
+
+League country is chosen primarily as a mechanism to deal with missing data. In the uncleaned data set, there is nearly 15% missingness for for the photo ID and skin tone rating variables, but further analysis shows that the vast majority of those player-referee pairs are playing in England or France as of the 2012-2013 season. This could be due to data management regulations, or simply difficulty in obtaining the data, and for simplicity we choose to allow league country to be a covariate in the eventual model to account for this.
+
+## Exploratory Data Analysis
+
+In @tbl-datasummary, we can see that the median player-referee pair has only played 1 game together, and so it follows that the majority of pairs have also had no cards given. Additionally, the country-level explicit and implicit bias metrics appear to have similar scales.
+
+| Variable | Median [IQR] |
+|:--|--:|
+| Games per pair | 1.00 [1.00, 3.00] |
+| Cards per pair | 0.00 [0.00, 1.00] |
+| Skin tone rating | 0.25 [000, 0.38] |
+| Referee country explicit bias | 0.36 [0.34, 0.59] |
+| Referee country implicit bias | 0.34 [0.33, 0.37] |
+
+: Summary of key variables. {#tbl-datasummary}
+
+We can see that the implicit and explicit bias scores are quite correlated with one another (@fig-bias), so we will examine these variables separately rather than together. We can also observe that they have different ranges, so we choose to standardize when modeling so that their interpretation is identical (effect of 1 standard deviation increase).
+
+```{r}
+#| label: fig-bias
+#| fig-cap: "Scatter plot of referee's country's explicit vs. implicit bias scores."
+soccer_clean |>
+  distinct(refNum, meanIAT, meanExp) |>
+  ggplot(aes(x = meanIAT, y = meanExp)) +
+  geom_point(alpha = 0.25, size = 0.8) +
+  geom_smooth(method = "lm", color = gold, linewidth = 0.8) +
+  labs(x = "Implicit bias", y = "Explicit bias")
+```
+
+We can also begin to examine the research question of this article; Do referee pairings where the player has a darker rated skin tone and the referee's country has a higher implicit or explicit bias score tend to have higher rates of cards given? In @fig-rates-explicit and @fig-rates-implicit, we can see a set of bar charts that separates referees into 3 groups, those with bias measures below .5 standard deviations below the mean, within .5 standard deviations of the mean, and above .5 standard standard deviations above the mean. Players are then separated into 3 similar categories based on their rated skin tone. Then, within the 9 results combinations of player-referee pairs, total cards is divided by total games. 
+
+```{r}
+#| label: fig-rates-explicit
+#| fig-cap: "Cards per game by referee country explicit bias group and player skin tone group."
+#| fig-height: 2.25
+rates_skin |>
+  filter(measure == "Explicit bias") |>
+  ggplot(aes(x = bias_group, y = rate, fill = skin_group)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  scale_fill_manual(values = c("grey80", "grey55", gold)) +
+  labs(x = "Referee country explicit bias", y = "Cards per game", fill = "Skin tone") +
+  theme(legend.position = "bottom")
+```
+
+```{r}
+#| label: fig-rates-implicit
+#| fig-cap: "Cards per game by referee country implicit bias group and player skin tone group."
+#| fig-height: 2.25
+rates_skin |>
+  filter(measure == "Implicit bias") |>
+  ggplot(aes(x = bias_group, y = rate, fill = skin_group)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  scale_fill_manual(values = c("grey80", "grey55", gold)) +
+  labs(x = "Referee country implicit bias", y = "Cards per game", fill = "Skin tone") +
+  theme(legend.position = "none")
+```
+
+For either measure, it is difficult to observe a pattern of referees whose country's have higher bias scores systematically disciplining players with darker skin tones more often than players with lighter skin tones. However, particularly in the implicit bias visualization, we can see that the rate of cards given increases regardless of skin tone as referee country's implicit bias increases. This might imply that referees who come from those countries with higher implicit bias are simply more likely to discipline all players, regardless of their skin tone characteristic.
+
+## Results
+
+To answer our research question, we choose to fit two Poisson generalized linear mixed model (one for each bias measure).
+
+```{=typst}
+#factbox[Poisson regression, explained][
+Poisson regression is a regression model, like linear regression, but instead of modeling a continuous variable, Poisson regression models a count variable (like number of cards!) instead. We can interpret coefficients in the model as the percentage change in the count variable, or with some manipulation, as the percentage change in a rate of the count variable.
+]
+```
+
+In essence, the "mixed" component of the model looks to model the expected number of cards per game for each player-referee pair while also controlling for randomness that is associated with particular players and referees. For example, we would like the model to be able to discover that if referee $j$ calls a tight game consistently (i.e., they are more likely to hand out cards, even controlling for their other characteristics), then their expected number of cards given in a pair is higher regardless. This lets us more comprehensively isolate the effect of bias and skin tone (our primary variables of interest).
+
+We also include an "interaction term" between bias and skin tone. This allows us to examine whether the effect of skin tone on expected cards per game changes with bias. We then run a statistical analysis on these coefficients to determine whether the effect of either bias or skin tone on the expected number of cards per game is significantly different from 0. The results of the analysis are in @tbl-explicit and @tbl-implicit.
+
+| Variable | Effect | Significant? |
+|:--|--:|:--|
+| Explicit bias | +2.9% | Yes |
+| Skin tone | +2.3% | No |
+| Explicit bias × skin tone | +1.6% | No |
+
+: Explicit bias model estimated percent change in cards per game. Bias effects are for a 1 standard deviation increase in the referee's country's bias score; skin tone effects are for a change from the lightest (0) to the darkest (1) skin tone rating. {#tbl-explicit}
+
+| Variable | Effect | Significant? |
+|:--|--:|:--|
+| Implicit bias | +3.6% | Yes |
+| Skin tone | +1.9% | No |
+| Implicit bias × skin tone | −1.3% | No |
+
+: Implicit bias model. {#tbl-implicit}
+
+We have that holding the player’s skin rating at its average, and controlling for position, height, weight, and league, increasing the referee’s country’s explicit bias by 1 standard deviation is associated with about a 2.9% higher expected rate of cards per game, conditional on a given player and referee. The same effect for a 1 standard deviation increase in implicit bias is about a 3.6% increase. Only the effect of explicit and implicit bias is significant in both models, so we do not have evidence that rated skin tone affects the average number of cards that a player receives. This seems to align with the work done in exploratory analysis, which shows that bias increases the propopensity of referees to give out disciplinary cards regardless of the skin tone of the offending player.
+
+## Conclusion
+
+We do not have evidence that rated player skin tone affects the rate of cards given, even when considering the implicit or explicit bias of the referee’s country. However, we do have evidence that referees from countries with higher bias scores give yellow or red cards at higher rates, with no evidence that this differs by player skin tone.
+
+There are also possible limitations to this analysis. First, there is substantial missingness in the data, and league country might not sufficiently control for it. Second, the implicit and explicit bias scores are calculated at a country level, and there may be substantial variation within countries. And finally, club is not considered in this analysis (as only club as of the 2012-2013 season is included in the data set), and referees could have bias towards/against certain clubs with which they have history.
+
+## Repo and Acknowledgements
+
+```{=typst}
+#set text(size: 8.5pt)
+```
+
+1. Lorem, I. and Dolor, S. (2018) Sit amet consectetur adipiscing elit. *Journal of Lorem Ipsum*, **1**, 1–10.

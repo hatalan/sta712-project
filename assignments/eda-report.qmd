@@ -1,0 +1,245 @@
+---
+title: "STA712 Project: Exploratory Data Analysis"
+author: "Nicholas Hatala"
+date: 11-13-2026
+format:
+  html:
+    embed-resources: true
+    number-sections: true
+    fig-align: center
+    out-width: "80%"
+    crossrefs-hover: false
+    include-in-header:
+      text: |
+        <style>
+        a.quarto-xref, a[href^="#fig-"], a[href^="#tbl-"] {
+          color: inherit;
+          text-decoration: none;
+          pointer-events: none;
+          cursor: text;
+        }
+        </style>
+execute:
+  echo: false
+  warning: false
+  message: false
+editor: visual
+---
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(naniar)
+library(knitr)
+
+soccer <- read_csv("https://sta712-f26.github.io/project/many-analysts.csv")
+
+soccer <- soccer |>
+  unite("playerRef", playerShort, refNum, sep = "_", remove = FALSE)
+```
+
+# Data Structure
+
+```{r}
+#| label: tbl-counts
+#| tbl-cap: "Number of players, referees, and player-referee combinations in the data"
+soccer |>
+  summarise(
+    Players = n_distinct(playerShort),
+    Referees = n_distinct(refNum),
+    `Player-referee pairings` = n_distinct(playerRef)
+  ) |>
+  kable(format.args = list(big.mark = ","))
+```
+
+Each row in the data represents a player-referee combination, where we have 2,053 unique players, 3,147 unique referees, and the rows in the data (146,028) represent each combination of a player and referee that have participated in some number of the same games (@tbl-counts). Columns in the data set are recorded at the player level, the referee level, or at the level of a player-referee combination. Columns assigned to each player are `club`, `leagueCountry`, `birthday`, `height`, `weight`, `position`, `photoID`, `rater1`, and `rater2`. Columns assigned to each referee are `refCountry`, `Alpha_3`, `meanIAT`, `nIAT`, `seIAT`, `meanExp`, `nExp`, and `seExp`. Columns assigned to each player-referee combination are `games`, `victories`, `ties`, `defeats`, `goals`, `yellowCards`, `yellowReds`, and `redCards`.
+
+It also appears that the constant `club` and `leagueCountry` variables are for the player's club/country of the league the player belongs to as of some date during the 2012-2013 season, while some players have data for 100+ matches. So, the club/country tags are not accurate to the player/referee combination of the matches they participated in. Since soccer players often move clubs, it might not make sense to use either variable as a covariate in a potential model.
+
+# Missing Data
+
+```{r}
+#| label: tbl-missing
+#| tbl-cap: "Variables with at least one missing value"
+miss_var_summary(soccer) |>
+  filter(n_miss > 0) |>
+  mutate(pct_miss = round(pct_miss, 1)) |>
+  kable(col.names = c("Variable", "Missing (n)", "Missing (%)"),
+        format.args = list(big.mark = ","))
+```
+
+Missingness in the data is most prominent in `photoID`, `rater1`, `rater2`, and `position` (`rater1` and `rater2` are dependent on a photo ID being available to rate).
+
+```{r}
+#| label: tbl-photo-league
+#| tbl-cap: "Percentage of player-referee combinations with an observed or missing photoID, within each league country"
+soccer |>
+  bind_shadow() |>
+  count(photoID_NA, leagueCountry) |>
+  group_by(leagueCountry) |>
+  mutate(pct = round(100 * n / sum(n), 1)) |>
+  ungroup() |>
+  select(-n) |>
+  pivot_wider(names_from = leagueCountry, values_from = pct, values_fill = 0) |>
+  mutate(photoID_NA = if_else(photoID_NA == "NA", "Missing", "Observed")) |>
+  rename(photoID = photoID_NA) |>
+  kable()
+```
+
+Missingness in these variables is particularly correlated with player-referee pairings that are in the English and French leagues (@tbl-photo-league). This fact might have implications for our research question of whether referees display bias in calling fouls, as it is likely that officiating differs across national leagues, and missingness in `photoID` is correlated with national league.
+
+# Player-Level EDA
+
+```{r}
+#| label: players-data
+players <- soccer |>
+  group_by(playerShort) |>
+  summarise(
+    across(c(player, club, leagueCountry, birthday, height, weight,
+             position, photoID, rater1, rater2), first),
+    across(c(games, victories, ties, defeats, goals,
+             yellowCards, yellowReds, redCards), \(x) sum(x, na.rm = TRUE)),
+    n_refs = n(),
+    .groups = "drop"
+  ) |>
+  mutate(rater_avg = (rater1 + rater2) / 2,
+         cards = yellowCards + yellowReds + redCards,
+         avg_cards = cards / games)
+```
+
+```{r}
+#| label: fig-skin
+#| fig-cap: "Cards per game by average skin tone rating; average skin tone is found by taking the average of the two ratings in the data"
+players |>
+  ggplot(aes(x = factor(rater_avg), y = avg_cards)) +
+  geom_boxplot() +
+  labs(x = "Average skin tone rating", y = "Cards per game")
+```
+
+In EDA of the player-level summarized data, there does not appear to be clear evidence that would favor an effect of average skin tone on cards per game (@fig-skin). Although there are minor differences, there is not a clear monotonic change as average rated skin tone changes.
+
+```{r}
+#| label: fig-position
+#| fig-cap: "Cards per game by player position"
+#| fig-height: 4.5
+players |>
+  ggplot(aes(x = factor(position), y = avg_cards)) +
+  geom_boxplot() +
+  labs(x = "Position", y = "Cards per game") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+With respect to position, there do appear to be some differences, with larger mean cards per game for center backs and defensive midfielders, while there are relatively lower cards per game for center forwards and goalkeepers (@fig-position). This pattern in fouls taken aligns well with common conceptions of positions more likely to foul in a typical match.
+
+With respect to outliers, there does appear to be a handful of players who are given 1 card per game, but from inspection, it appears that these players have very few games recorded in general (that is, players who were carded in their one game played).
+
+# Referee-Level EDA
+
+```{r}
+#| label: refs-data
+refs <- soccer |>
+  group_by(refNum) |>
+  summarise(
+    across(c(refCountry, Alpha_3, meanIAT, nIAT, seIAT,
+             meanExp, nExp, seExp), first),
+    across(c(games, victories, ties, defeats, goals,
+             yellowCards, yellowReds, redCards), \(x) sum(x, na.rm = TRUE)),
+    n_players = n(),
+    .groups = "drop"
+  ) |>
+  mutate(cards = yellowCards + yellowReds + redCards,
+         avg_cards = cards / games)
+```
+
+In the referee-level summarized data, the primary available covariates to answer the research question are `meanIAT` and `meanExp`, which are inherently imprecise measurements in this case since they assign a country's mean bias scores to a single referee of that nationality. There are additional challenges with using these variables beyond that structural limitation, as most of the data is located in relatively small intervals with respect to each bias score (@fig-bias-hist).
+
+```{r}
+#| label: fig-bias-hist
+#| fig-cap: "Distribution of the country-level mean explicit bias score (meanExp) and mean implicit bias score (meanIAT)"
+refs |>
+  pivot_longer(c(meanIAT, meanExp), names_to = "measure", values_to = "score") |>
+  ggplot(aes(x = score)) +
+  geom_histogram(bins = 30, color = "white") +
+  facet_wrap(~ measure, scales = "free") +
+  labs(x = "Bias score", y = "Number of referees")
+```
+
+In plotting both scores against the number of cards per game given by each referee, there may be a slight positive association that might favor the belief that explicit or implicit bias is positively associated with a referee's propensity to give disciplinary cards (@fig-bias-cards).
+
+```{r}
+#| label: fig-bias-cards
+#| fig-cap: "Cards per game given by each referee vs. referee's country's bias scores"
+#| fig-subcap:
+#|   - ""
+#|   - ""
+#| layout-ncol: 2
+#| out-width: "100%"
+#| fig-width: 4
+#| fig-height: 3.5
+refs |>
+  ggplot(aes(x = meanIAT, y = avg_cards)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "loess") +
+  labs(x = "Mean implicit bias (IAT)", y = "Cards per game")
+
+refs |>
+  ggplot(aes(x = meanExp, y = avg_cards)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "loess") +
+  labs(x = "Mean explicit bias", y = "Cards per game")
+```
+
+However, it is not clear from this summarized data how referees' biases interact with the visual skin color of the players they are officiating.
+
+# Player-Referee Pairing EDA
+
+```{r}
+#| label: pairing-data
+med_exp  <- median(refs$meanExp, na.rm = TRUE)
+med_iat  <- median(refs$meanIAT, na.rm = TRUE)
+med_skin <- median(players$rater_avg, na.rm = TRUE)
+
+soccer <- soccer |>
+  mutate(
+    rater_avg = (rater1 + rater2) / 2,
+    cards     = yellowCards + yellowReds + redCards,
+    avg_cards = cards / games,
+    ref_exp_group = factor(if_else(meanExp > med_exp, "Above median", "Below median"),
+                           levels = c("Below median", "Above median")),
+    ref_imp_group = factor(if_else(meanIAT > med_iat, "Above median", "Below median"),
+                           levels = c("Below median", "Above median")),
+    skin_group    = factor(if_else(rater_avg > med_skin, "Above median", "Below median"),
+                           levels = c("Below median", "Above median"))
+  )
+```
+
+Finally, in the full data set, we can analyze whether there might be evidence for a connection between a referee's country's bias scores and the disciplinary cards given per game to players of different rated skin tones. That is, when referees' countries have higher bias scores, do players with darker perceived skin tone have their cards per game counts impacted disproportionately?
+
+```{r}
+#| label: fig-box-exp
+#| fig-cap: "Cards per game for player-referee combinations by player skin tone and referee country explicit bias (filtered for combinations with at least 1 card)"
+soccer |>
+  filter(!is.na(ref_exp_group), !is.na(skin_group), avg_cards > 0) |>
+  ggplot(aes(x = skin_group, y = avg_cards, fill = ref_exp_group)) +
+  geom_boxplot() +
+  labs(x = "Player skin tone rating", y = "Cards per game",
+       fill = "Referee explicit bias")
+```
+
+```{r}
+#| label: fig-box-imp
+#| fig-cap: "Cards per game for player-referee combinations by player skin tone and referee country implicit bias (filtered for combinations with at least 1 card)"
+soccer |>
+  filter(!is.na(ref_imp_group), !is.na(skin_group), avg_cards > 0) |>
+  ggplot(aes(x = skin_group, y = avg_cards, fill = ref_imp_group)) +
+  geom_boxplot() +
+  labs(x = "Player skin tone rating", y = "Cards per game",
+       fill = "Referee implicit bias")
+```
+
+In the above box plots (@fig-box-exp, @fig-box-imp), we see that referees whose countries have above-median explicit bias scores do seem to be more likely to assign disciplinary cards to players, but this is true regardless of the skin tone of the player in question.
+
+# Conclusion
+
+In the full analysis, we will proceed by taking the count of cards assigned as the response variable (with an offset to account for the number of games played). Analysis at the level of the full data set of player-referee pairings, which provides the most information, with a crossed mixed model to account for the structure that players and referees are not nested within one another, is a likely path for modeling. A decision also needs to be made about how to account for missingness in the data, which does seem to be correlated with possible explanatory variables (``leagueCountry``, ``position``). 

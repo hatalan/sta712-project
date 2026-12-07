@@ -1,0 +1,520 @@
+---
+title: "notebook"
+format: html
+editor: visual
+---
+
+```{r}
+library(tidyverse)
+library(naniar)
+library(gtsummary)
+library(topmodels)
+library(glmmTMB)
+
+soccer <- read_csv("https://sta712-f26.github.io/project/many-analysts.csv")
+```
+
+```{r}
+soccer <- soccer |> 
+  unite("playerRef", playerShort, refNum, sep = "_", remove = FALSE)
+
+soccer |> 
+  summarise(players = n_distinct(playerShort), refs = n_distinct(refNum), playerRef = n_distinct(playerRef))
+
+soccer |>
+  group_by(playerShort) |>
+  summarise(n_clubs = n_distinct(club)) |>
+  filter(n_clubs > 1)
+```
+
+```{r}
+miss_var_summary(soccer)
+
+soccer <- soccer |>
+  mutate(
+    position_group = case_when(
+      position == "Goalkeeper" ~ "Goalkeeper",
+      position %in% c("Center Back", "Left Fullback", "Right Fullback") ~ "Defender",
+      position %in% c("Defensive Midfielder", "Center Midfielder", "Attacking Midfielder",
+                      "Left Midfielder", "Right Midfielder") ~ "Midfielder",
+      position %in% c("Center Forward", "Left Winger", "Right Winger") ~ "Attacker",
+      .default = NA_character_
+    ),
+    position_group = factor(position_group,
+                            levels = c("Goalkeeper", "Defender", "Midfielder", "Attacker"))
+  )
+
+soccer |>
+  bind_shadow() |>
+  count(position_group, leagueCountry) |>
+  group_by(leagueCountry) |>
+  mutate(pct = round(100 * n / sum(n), 1)) |>
+  ungroup() |>
+  select(-n) |>
+  pivot_wider(names_from = leagueCountry, values_from = pct, values_fill = 0)
+```
+
+```{r}
+players <- soccer |>
+  group_by(playerShort) |>
+  summarise(
+    across(c(player, club, leagueCountry, birthday, height, weight,
+             position, photoID, rater1, rater2), first),
+    across(c(games, victories, ties, defeats, goals,
+             yellowCards, yellowReds, redCards), \(x) sum(x, na.rm = TRUE)),
+    n_refs = n(),
+    .groups = "drop"
+  ) |>
+  mutate(rater_avg = (rater1 + rater2) / 2,
+         cards = yellowCards + yellowReds + redCards,
+         avg_cards = cards / games)
+
+players |>
+  ggplot(aes(x = factor(rater_avg), y = avg_cards)) +
+  geom_boxplot() +
+  labs(x = "Average skin tone rating", y = "Cards per game")
+
+players |>
+  ggplot(aes(x = factor(position), y = avg_cards)) +
+  geom_boxplot() +
+  labs(x = "Position", y = "Cards per game") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+players |>
+  ggplot(aes(x = cards)) +
+  geom_histogram(binwidth = 1, color = "white") +
+  labs(x = "Total cards", y = "Number of players")
+```
+
+```{r}
+refs <- soccer |>
+  group_by(refNum) |>
+  summarise(
+    across(c(refCountry, Alpha_3, meanIAT, nIAT, seIAT,
+             meanExp, nExp, seExp), first),
+    across(c(games, victories, ties, defeats, goals,
+             yellowCards, yellowReds, redCards), \(x) sum(x, na.rm = TRUE)),
+    n_players = n(),
+    .groups = "drop"
+  ) |>
+  mutate(cards = yellowCards + yellowReds + redCards,
+         avg_cards = cards / games)
+
+refs |>
+  ggplot(aes(x = meanIAT, y = avg_cards)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "loess") +
+  labs(x = "Mean implicit bias (IAT)", y = "Cards per game")
+
+refs |>
+  ggplot(aes(x = meanExp, y = avg_cards)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "loess") +
+  labs(x = "Mean explicit bias", y = "Cards per game")
+
+refs |>
+  pivot_longer(c(meanIAT, meanExp), names_to = "measure", values_to = "score") |>
+  ggplot(aes(x = score)) +
+  geom_histogram(bins = 30, color = "white") +
+  facet_wrap(~ measure, scales = "free") +
+  labs(x = "Bias score", y = "Number of referees")
+
+refs |>
+  ggplot(aes(x = meanIAT, y = meanExp)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "lm") +
+  labs(x = "Mean implicit bias (IAT)", y = "Mean explicit bias")
+```
+
+```{r}
+med_exp  <- median(refs$meanExp, na.rm = TRUE)
+med_iat  <- median(refs$meanIAT, na.rm = TRUE)
+mean_skin <- mean(players$rater_avg, na.rm = TRUE)
+
+half_sd_exp  <- sd(refs$meanExp, na.rm = TRUE) / 2
+half_sd_iat  <- sd(refs$meanIAT, na.rm = TRUE) / 2
+half_sd_skin <- sd(players$rater_avg, na.rm = TRUE) / 2
+
+sd_levels <- c("Below .5 SD", "Within .5 SD", "Above .5 SD")
+
+soccer <- soccer |>
+  mutate(
+    rater_avg = (rater1 + rater2) / 2,
+    cards     = yellowCards + yellowReds + redCards,
+    avg_cards = cards / games,
+    ref_exp_group = factor(if_else(meanExp < med_exp - half_sd_exp, "Below .5 SD", 
+                            if_else(meanExp > med_exp + half_sd_exp, "Above .5 SD", 
+                                    "Within .5 SD")),
+                           levels = sd_levels),
+    ref_imp_group = factor(if_else(meanIAT < med_iat - half_sd_iat, "Below .5 SD", 
+                            if_else(meanIAT > med_iat + half_sd_iat, "Above .5 SD", 
+                                    "Within .5 SD")),
+                           levels = sd_levels),
+    skin_group = factor(if_else(rater_avg < mean_skin - half_sd_skin, "Below .5 SD", 
+                            if_else(rater_avg > mean_skin + half_sd_skin, "Above .5 SD", 
+                                    "Within .5 SD")),
+                        levels = sd_levels)
+  )
+```
+
+```{r}
+soccer |>
+  filter(!is.na(ref_exp_group), !is.na(skin_group), avg_cards > 0) |>
+  ggplot(aes(x = skin_group, y = avg_cards, fill = ref_exp_group)) +
+  geom_boxplot() +
+  labs(x = "Player skin tone rating", y = "Cards per game",
+       fill = "Referee explicit bias",
+       title = "Cards per game by skin tone/explicit bias player-referee pairing")
+
+soccer |>
+  filter(!is.na(ref_imp_group), !is.na(skin_group), avg_cards > 0) |>
+  ggplot(aes(x = skin_group, y = avg_cards, fill = ref_imp_group)) +
+  geom_boxplot() +
+  labs(x = "Player skin tone rating", y = "Cards per game",
+       fill = "Referee implicit bias",
+       title = "Cards per game by skin tone/implicit bias player-referee pairing")
+```
+
+```{r}
+pooled_rate <- function(df) {
+  df |>
+    summarise(
+      pairs = n(),
+      games = sum(games),
+      cards = sum(cards),
+      .groups = "drop"
+    ) |>
+    mutate(rate = cards / games)
+}
+
+rates_skin <- bind_rows(
+  soccer |> filter(!is.na(ref_exp_group), !is.na(skin_group)) |>
+    group_by(bias_group = ref_exp_group, skin_group) |> pooled_rate() |>
+    mutate(measure = "Explicit bias"),
+  soccer |> filter(!is.na(ref_imp_group), !is.na(skin_group)) |>
+    group_by(bias_group = ref_imp_group, skin_group) |> pooled_rate() |>
+    mutate(measure = "Implicit bias")
+)
+
+dir.create("../data", showWarnings = FALSE)
+saveRDS(rates_skin, "../data/rates_skin.rds")
+
+rates_skin |>
+  filter(measure == "Explicit bias") |>
+  ggplot(aes(x = bias_group, y = rate, fill = skin_group)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  labs(x = "Referee country explicit bias group", y = "Cards per game (pooled)",
+       fill = "Player skin tone")
+
+rates_skin |>
+  filter(measure == "Implicit bias") |>
+  ggplot(aes(x = bias_group, y = rate, fill = skin_group)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  labs(x = "Referee country implicit bias group", y = "Cards per game (pooled)",
+       fill = "Player skin tone")
+```
+
+```{r}
+soccer_clean <- soccer |> 
+  drop_na(photoID)
+
+miss_var_summary(soccer_clean)
+
+soccer_clean |>
+  bind_shadow() |>
+  count(position_group, leagueCountry) |>
+  group_by(leagueCountry) |>
+  mutate(pct = round(100 * n / sum(n), 1)) |>
+  ungroup() |>
+  select(-n) |>
+  pivot_wider(names_from = leagueCountry, values_from = pct, values_fill = 0)
+
+soccer_clean <- soccer_clean |> 
+  drop_na() |>
+  select(playerRef, playerShort, refNum, leagueCountry, height, weight, position_group, 
+         Alpha_3, meanIAT, meanExp, rater_avg, games, yellowCards, yellowReds,
+         redCards, cards, avg_cards) |>
+  mutate(
+    meanExp_z = (meanExp - mean(meanExp)) / sd(meanExp),
+    meanIAT_z = (meanIAT - mean(meanIAT)) / sd(meanIAT),
+    rater_avg_c = rater_avg - mean(rater_avg)
+  )
+
+example <- soccer_clean |> 
+  summarise(players = n_distinct(playerShort), refs = n_distinct(refNum), playerRef = n_distinct(playerRef))
+
+dir.create("../data", showWarnings = FALSE)
+saveRDS(soccer_clean, "../data/soccer_clean.rds")
+```
+
+```{r}
+m_pois1 <- glm(cards ~ meanExp_z + offset(log(games)),
+             family = poisson, data = soccer_clean)
+summary(m_pois1)
+
+topmodels::rootogram(m_pois1, style = "hanging")
+
+soccer_clean |>
+  mutate(resids = statmod::qresid(m_pois1)) |>
+  ggplot(aes(x = meanExp, y = resids)) +
+  geom_point(alpha = 0.2) +
+  geom_smooth()
+
+soccer_clean |>
+  mutate(resids = statmod::qresid(m_pois1)) |>
+  ggplot(aes(sample = resids)) +
+  geom_qq(size = 0.5) +
+  geom_qq_line()
+```
+
+```{r}
+m_pois2 <- glm(cards ~ meanExp_z + rater_avg_c + meanExp_z*rater_avg_c 
+    + factor(position_group) + height + weight + leagueCountry
+    + offset(log(games)),
+             family = poisson, data = soccer_clean)
+summary(m_pois2)
+
+topmodels::rootogram(m_pois2, style = "hanging")
+
+soccer_clean |>
+  mutate(resids = statmod::qresid(m_pois2)) |>
+  ggplot(aes(x = meanExp, y = resids)) +
+  geom_point(alpha = 0.2) +
+  geom_smooth()
+
+soccer_clean |>
+  mutate(resids = statmod::qresid(m_pois2)) |>
+  ggplot(aes(sample = resids)) +
+  geom_qq(size = 0.5) +
+  geom_qq_line()
+```
+
+```{r}
+m_pois3 <- glmmTMB(
+  cards ~ meanExp_z + rater_avg_c + meanExp_z*rater_avg_c 
+    + factor(position_group) + height + weight + leagueCountry
+    + offset(log(games)) + (1 | playerShort) + (1 | refNum),
+  family = poisson,
+  data = soccer_clean
+)
+
+sum1 <- summary(m_pois3)
+result1 <- as.data.frame(sum1$coefficients$cond)
+write.csv(result1, "../results/result1.csv")
+```
+
+```{r}
+rootogram_pois <- function(m, y, max_k = max(y)) {
+  mu <- predict(m, type = "response")
+
+  k <- 0:max_k
+  expected <- sapply(k, \(j) sum(dpois(j, mu)))
+  observed <- sapply(k, \(j) sum(y == j))
+
+  tibble(k, observed, expected) |>
+    ggplot(aes(x = k)) +
+    geom_rect(aes(xmin = k - 0.45, xmax = k + 0.45,
+                  ymax = sqrt(expected), ymin = sqrt(expected) - sqrt(observed)),
+              fill = "grey70", color = "grey40") +
+    geom_line(aes(y = sqrt(expected)), color = "red") +
+    geom_point(aes(y = sqrt(expected)), color = "red") +
+    geom_hline(yintercept = 0) +
+    labs(x = "Cards", y = "sqrt(Frequency)")
+}
+
+rootogram_pois(m_pois3, soccer_clean$cards)
+
+saveRDS(predict(m_pois3, type = "response"), "../data/mu_pois3.rds")
+```
+
+```{r}
+qresid_pois <- function(m, y) {
+  mu <- predict(m, type = "response")
+  a  <- ppois(y - 1, mu)   # F(y - 1); equals 0 when y = 0
+  b  <- ppois(y, mu)       # F(y)
+  qnorm(runif(length(y), a, b))
+}
+
+set.seed(712)
+soccer_res <- soccer_clean |>
+  mutate(resids = qresid_pois(m_pois3, cards),
+         fitted = predict(m_pois3, type = "response"))
+
+soccer_res |>
+  ggplot(aes(sample = resids)) +
+  geom_qq(size = 0.5) +
+  geom_qq_line() +
+  labs(x = "Theoretical normal quantiles", y = "Randomized quantile residuals")
+```
+
+```{r}
+soccer_res |>
+  ggplot(aes(x = meanExp, y = resids)) +
+  geom_point(alpha = 0.1, size = 0.5) +
+  geom_smooth() +
+  labs(y = "Randomized quantile residuals")
+```
+
+```{r}
+mu <- predict(m_pois3, type = "response")
+k  <- 0:max(soccer_clean$cards)
+
+tibble(k,
+       observed = sapply(k, \(j) sum(soccer_clean$cards == j)),
+       expected = sapply(k, \(j) sum(dpois(j, mu)))) |>
+  filter(k >= 6)
+```
+
+```{r}
+lrt <- as.numeric(2 * (logLik(m_pois3) - logLik(m_pois2)))
+lrt
+
+pchisq(lrt, df = 2, lower.tail = FALSE)
+```
+
+```{r}
+VarCorr(m_pois3)
+
+re <- ranef(m_pois3)$cond
+qqnorm(re$playerShort[, 1]); qqline(re$playerShort[, 1])
+qqnorm(re$refNum[, 1]);      qqline(re$refNum[, 1])
+```
+
+```{r}
+m_pois1_iat <- glm(cards ~ meanIAT_z + offset(log(games)),
+             family = poisson, data = soccer_clean)
+summary(m_pois1_iat)
+
+topmodels::rootogram(m_pois1_iat, style = "hanging")
+
+soccer_clean |>
+  mutate(resids = statmod::qresid(m_pois1_iat)) |>
+  ggplot(aes(x = meanIAT, y = resids)) +
+  geom_point(alpha = 0.2) +
+  geom_smooth()
+
+soccer_clean |>
+  mutate(resids = statmod::qresid(m_pois1_iat)) |>
+  ggplot(aes(sample = resids)) +
+  geom_qq(size = 0.5) +
+  geom_qq_line()
+```
+
+```{r}
+m_pois2_iat <- glm(cards ~ meanIAT_z + rater_avg_c + meanIAT_z*rater_avg_c 
+    + factor(position_group) + height + weight + leagueCountry
+    + offset(log(games)),
+             family = poisson, data = soccer_clean)
+summary(m_pois2_iat)
+
+topmodels::rootogram(m_pois2_iat, style = "hanging")
+
+soccer_clean |>
+  mutate(resids = statmod::qresid(m_pois2_iat)) |>
+  ggplot(aes(x = meanIAT, y = resids)) +
+  geom_point(alpha = 0.2) +
+  geom_smooth()
+
+soccer_clean |>
+  mutate(resids = statmod::qresid(m_pois2_iat)) |>
+  ggplot(aes(sample = resids)) +
+  geom_qq(size = 0.5) +
+  geom_qq_line()
+```
+
+```{r}
+m_pois3_iat <- glmmTMB(
+  cards ~ meanIAT_z + rater_avg_c + meanIAT_z*rater_avg_c 
+    + factor(position_group) + height + weight + leagueCountry
+    + offset(log(games)) + (1 | playerShort) + (1 | refNum),
+  family = poisson,
+  data = soccer_clean
+)
+
+summary(m_pois3_iat)
+
+sum2 <- summary(m_pois3_iat)
+result2 <- as.data.frame(sum2$coefficients$cond)
+write.csv(result2, "../results/result2.csv")
+```
+
+```{r}
+rootogram_pois(m_pois3_iat, soccer_clean$cards)
+saveRDS(predict(m_pois3_iat, type = "response"), "../data/mu_pois3_iat.rds")
+```
+
+```{r}
+set.seed(712)
+soccer_res_iat <- soccer_clean |>
+  mutate(resids = qresid_pois(m_pois3_iat, cards),
+         fitted = predict(m_pois3_iat, type = "response"))
+
+soccer_res_iat |>
+  ggplot(aes(sample = resids)) +
+  geom_qq(size = 0.5) +
+  geom_qq_line() +
+  labs(x = "Theoretical normal quantiles", y = "Randomized quantile residuals")
+```
+
+```{r}
+soccer_res_iat |>
+  ggplot(aes(x = meanIAT, y = resids)) +
+  geom_point(alpha = 0.1, size = 0.5) +
+  geom_smooth() +
+  labs(y = "Randomized quantile residuals")
+```
+
+```{r}
+mu_iat <- predict(m_pois3_iat, type = "response")
+k  <- 0:max(soccer_clean$cards)
+
+tibble(k,
+       observed = sapply(k, \(j) sum(soccer_clean$cards == j)),
+       expected = sapply(k, \(j) sum(dpois(j, mu_iat)))) |>
+  filter(k >= 6)
+```
+
+```{r}
+lrt_iat <- as.numeric(2 * (logLik(m_pois3_iat) - logLik(m_pois2_iat)))
+lrt_iat
+
+pchisq(lrt_iat, df = 2, lower.tail = FALSE)
+```
+
+```{r}
+VarCorr(m_pois3_iat)
+```
+
+```{r}
+m_pois_null <- glmmTMB(
+  cards ~  factor(position_group) + height + weight + leagueCountry
+    + offset(log(games)) + (1 | playerShort) + (1 | refNum),
+  family = poisson,
+  data = soccer_clean
+)
+
+sum_null <- summary(m_pois_null)
+```
+
+```{r}
+X_21 <- 2*(as.numeric(sum1$logLik) - as.numeric(sum_null$logLik))
+pchisq(X_21, 3, lower.tail = FALSE)
+
+X_22 <- 2*(as.numeric(sum2$logLik) - as.numeric(sum_null$logLik))
+pchisq(X_22, 3, lower.tail = FALSE)
+```
+
+```{r}
+lrt_results <- tibble(
+  model = rep(c("Explicit bias", "Implicit bias"), 2),
+  test = rep(c("Random effects (player + referee)",
+                    "Bias, skin tone, and interaction"), each = 2),
+  statistic = c(lrt, lrt_iat, X_21, X_22),
+  df = rep(c(2, 3), each = 2)
+) |>
+  mutate(p_value = pchisq(statistic, df, lower.tail = FALSE))
+
+lrt_results
+
+write.csv(lrt_results, "../results/lrt.csv", row.names = FALSE)
+```

@@ -1,0 +1,134 @@
+/*-- scss:defaults --*/
+
+// Helvetica / Arial: the same font R uses for figures ("sans"), so slide text and
+// figure text match.
+$font-family-sans-serif: "Helvetica Neue", Helvetica, Arial, sans-serif;
+$presentation-heading-font: $font-family-sans-serif;
+$presentation-heading-font-weight: 600;
+
+$body-color: #222222;
+$presentation-heading-color: #222222;
+$link-color: #9E7E38;          // Wake Forest Old Gold
+
+$title-band: #3a3a3a;          // slide title band
+$divider: #9E7E38;             // section divider background
+
+/*-- scss:rules --*/
+
+// Slide titles: dark grey band, white text
+.reveal .slides section > h2 {
+  background: $title-band;
+  color: #ffffff;
+  padding: 0.3em 0.6em;
+  border-radius: 6px;
+  margin-bottom: 0.6em;
+}
+
+// Section label: small Old Gold text above the title band, set per slide with
+// `## Title {section-label="..."}`
+.reveal .slides section[data-section-label]::before {
+  content: attr(data-section-label);
+  display: block;
+  color: $divider;
+  font-size: 0.75em;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  margin-bottom: 0.25em;
+}
+
+// Key result box: wrap an equation in `::: keybox`. Shrinks to the equation's
+// width, with tight padding and no extra space from the display math.
+.reveal .keybox {
+  width: fit-content;
+  margin: 0.5em auto;
+  padding: 0.1em 0.8em;
+  background: #f6f1e6;
+  border-left: 5px solid $divider;
+  border-radius: 4px;
+  p { margin: 0; }
+  mjx-container[display="true"] { margin: 0.1em 0 !important; }
+}
+
+// References: smaller type so the list fits on one slide
+.reveal .slides section.refs #refs {
+  font-size: 0.85em;
+}
+
+// Title slide: left-aligned title with a thin Old Gold rule underneath
+.reveal .slides section#title-slide .title {
+  text-align: left;
+  border-bottom: 4px solid $divider;
+  padding-bottom: 0.2em;
+}
+
+// Title slide: subtitle, author, institution and date aligned left
+.reveal .slides section#title-slide {
+  .subtitle,
+  .quarto-title-authors,
+  .quarto-title-author,
+  .quarto-title-affiliation,
+  .date {
+    text-align: left;
+  }
+  .quarto-title-authors {
+    justify-content: flex-start;
+  }
+  .quarto-title-author {
+    padding-left: 0;
+  }
+  // Quarto's defaults leave a large gap under the subtitle (40px); tighten it
+  .subtitle {
+    margin-bottom: 0.6em;
+  }
+  .quarto-title-affiliation {
+    margin-bottom: 0;
+  }
+  .date {
+    margin-top: 0.6em;
+  }
+}
+
+// Footnotes: indent past the slide menu button in the bottom-left corner
+.reveal .slides section aside:has(.aside-footnotes) {
+  padding-left: 2.5em;
+}
+
+// Placeholders and notes
+.todo   { color: #b5179e; font-style: italic; }
+.caveat { color: #6c757d; font-size: 0.8em; }
+
+// Slide numbers in the required "Slide X/X" format
+.reveal .slide-number::before {
+  content: "Slide ";
+}
+.reveal .slide-number {
+  font-size: 18px;
+  background: transparent;
+  color: #3a3a3a;
+}
+.reveal .slide-number a { color: #3a3a3a; }
+
+// Figure and table captions: readable but secondary
+.reveal .slides figcaption,
+.reveal .slides .figure-caption,
+.reveal .slides caption,
+.reveal .slides .table-caption {
+  font-size: 0.68em;
+  color: #444444;
+  text-align: left;
+  line-height: 1.25;
+}
+.reveal .slides table { font-size: 0.78em; }
+.reveal .slides table th { border-bottom: 2px solid #9E7E38; }
+
+// Table 2 (sample characteristics): tighter rows so both halves fit
+.reveal .t1 table { font-size: 0.66em; }
+.reveal .t1 table td, .reveal .t1 table th { padding: 0.12em 0.4em; }
+
+// Small summary tables beside figures
+.reveal .slides .column table { font-size: 0.72em; }
+
+// Slightly smaller text on dense slides
+.reveal .slides section.tight .columns { font-size: 0.9em; }
+.reveal .slides section.tight ul { margin-top: 0.2em; margin-bottom: 0.4em; }

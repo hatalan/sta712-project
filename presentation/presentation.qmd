@@ -1,0 +1,374 @@
+---
+title: "Referee Bias in European Club Soccer"
+author: "Nicholas Hatala"
+institute: "STA 712: Generalized Linear Models"
+date: today
+date-format: "long"
+format:
+  revealjs:
+    slide-number: c/t
+    show-slide-number: all
+    width: 1600
+    height: 900
+    margin: 0.04
+    incremental: false
+    smaller: true
+    scrollable: false
+    embed-resources: true
+    html-math-method: mathjax
+    theme: [default, wfu.scss]
+engine: knitr
+execute:
+  echo: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(naniar)
+library(knitr)
+
+soccer <- read_csv("https://sta712-f26.github.io/project/many-analysts.csv")
+
+soccer_clean <- readRDS("../data/soccer_clean.rds")
+rates_skin   <- readRDS("../data/rates_skin.rds")
+mu_pois3     <- readRDS("../data/mu_pois3.rds")
+mu_pois3_iat <- readRDS("../data/mu_pois3_iat.rds")
+lrt_results  <- read.csv("../results/lrt.csv")
+fmt_pv <- function(x) ifelse(x < 0.001, "< 0.001", sprintf("%.3f", x))
+fmt_p <- function(x) {
+  ifelse(x < 0.001, "p < 0.001", paste("p =", signif(x, 3)))
+}
+
+theme_set(theme_gray(base_size = 16))
+
+rootogram_mu <- function(mu, y, min_k = 0, max_k = max(y)) {
+  k <- min_k:max_k
+  expected <- sapply(k, \(j) sum(dpois(j, mu)))
+  observed <- sapply(k, \(j) sum(y == j))
+
+  tibble(k, observed, expected) |>
+    ggplot(aes(x = k)) +
+    geom_rect(aes(xmin = k - 0.45, xmax = k + 0.45,
+                  ymax = sqrt(expected), ymin = sqrt(expected) - sqrt(observed)),
+              fill = "grey70", color = "grey40") +
+    geom_line(aes(y = sqrt(expected)), color = "red") +
+    geom_point(aes(y = sqrt(expected)), color = "red") +
+    geom_hline(yintercept = 0) +
+    labs(x = "Cards", y = "sqrt(Frequency)")
+}
+
+qresid_mu <- function(mu, y) {
+  qnorm(runif(length(y), ppois(y - 1, mu), ppois(y, mu)))
+}
+
+set.seed(712)
+resid_pois3 <- qresid_mu(mu_pois3, soccer_clean$cards)
+resid_pois3_iat <- qresid_mu(mu_pois3_iat, soccer_clean$cards)
+
+qq_plot <- function(r) {
+  tibble(r) |>
+    ggplot(aes(sample = r)) +
+    geom_qq(size = 0.5) +
+    geom_qq_line() +
+    labs(x = "Theoretical normal quantiles", y = "Randomized quantile residuals")
+}
+```
+
+## Background {section-label="Introduction"}
+
+:::: {.columns}
+::: {.column width="45%"}
+
+![](../image1.jpg){width="100%"}
+
+:::
+::: {.column width="55%"}
+
+- In soccer, referees can discipline disallowed play by issuing red or yellow cards to offending players.
+- Red cards remove the offending player without replacement, and two yellow cards are the equivalent of a red card. So, officiating can have a large impact on the match's outcome.
+- This project aims to statistically assess whether referees are biased (on some dimension) in their officiating towards certain players.
+
+:::
+::::
+
+## Objectives {section-label="Introduction"}
+
+**Research questions:**
+
+1. Do referees give more disciplinary cards per game to players with darker perceived skin tone?
+2. Does any such effect depend on the bias scores (implicit/explicit) of the referee's country?
+
+## Data source and design {section-label="Methods"}
+
+- Players in the men's top divisions of England, Germany, France, and Spain during the 2012–13 season.
+- Each row in the (cleaned) data is a player–referee pair (the number of games, cards given, etc. across the player's entire career):
+
+::: keybox
+1,419 players, 2,893 referees, 115,457 player–referee pairs
+:::
+
+- Skin tone: average of two raters' scores from player photos.
+- Referee bias: mean implicit and explicit bias scores for the referee's country.
+- Response variable: total cards (yellow, yellow-red, red) for the pair.
+
+## Missing data {section-label="Methods"}
+
+:::: {.columns}
+::: {.column width="55%"}
+
+```{r}
+#| label: tbl-missing
+#| tbl-cap: "Variables with at least one missing value."
+miss_var_summary(soccer) |>
+  filter(n_miss > 0) |>
+  mutate(pct_miss = round(pct_miss, 1)) |>
+  kable(col.names = c("Variable", "Missing (n)", "Missing (%)"),
+        format.args = list(big.mark = ","))
+```
+
+:::
+::: {.column width="45%"}
+
+- Missingness (in photo, position, and weight) is primarily concentrated among players in England and France.
+- So, all missing rows are dropped and league country is controlled for in any potential model to account for this dependent missingness.
+
+:::
+::::
+
+## Data summary {section-label="Results"}
+
+::: {.t1}
+
+```{r}
+#| label: tbl-sample
+#| tbl-cap: "Characteristics of player–referee pairs in the cleaned data, by league."
+library(gtsummary)
+
+soccer_clean |>
+  select(leagueCountry, games, cards, rater_avg, meanExp, meanIAT,
+         position_group, height, weight) |>
+  tbl_summary(
+    by = leagueCountry,
+    label = list(
+      games          ~ "Games per pair",
+      cards          ~ "Cards per pair",
+      rater_avg      ~ "Skin tone rating (average)",
+      meanExp        ~ "Referee country explicit bias",
+      meanIAT        ~ "Referee country implicit bias",
+      position_group ~ "Position",
+      height         ~ "Height (cm)",
+      weight         ~ "Weight (kg)"
+    ),
+    type = list(rater_avg ~ "continuous",
+                cards ~ "continuous"),
+    statistic = list(all_continuous()  ~ "{median} [{p25}, {p75}]",
+                     all_categorical() ~ "{n} ({p}%)"),
+    digits = list(c(meanExp, meanIAT) ~ 2)
+  ) |>
+  add_overall() |>
+  modify_header(label ~ "**Variable**") |>
+  as_kable()
+```
+
+:::
+
+## Implicit vs. explicit bias {section-label="Results"}
+
+```{r}
+#| fig-width: 9
+#| fig-height: 6
+#| out-height: "680px"
+#| fig-align: center
+soccer_clean |>
+  distinct(refNum, meanIAT, meanExp) |>
+  ggplot(aes(x = meanIAT, y = meanExp)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "lm") +
+  labs(x = "Mean implicit bias (IAT)", y = "Mean explicit bias")
+```
+
+## Cards per game by bias and skin tone {section-label="Results"}
+
+:::: {.columns}
+::: {.column width="50%"}
+
+```{r}
+#| fig-width: 7
+#| fig-height: 6
+rates_skin |>
+  filter(measure == "Explicit bias") |>
+  ggplot(aes(x = bias_group, y = rate, fill = skin_group)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  labs(x = "Referee country explicit bias group", y = "Cards per game",
+       fill = "Player skin tone") +
+  theme(legend.position = "bottom")
+```
+
+:::
+::: {.column width="50%"}
+
+```{r}
+#| fig-width: 7
+#| fig-height: 6
+rates_skin |>
+  filter(measure == "Implicit bias") |>
+  ggplot(aes(x = bias_group, y = rate, fill = skin_group)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  labs(x = "Referee country implicit bias group", y = "Cards per game",
+       fill = "Player skin tone") +
+  theme(legend.position = "bottom")
+```
+
+:::
+::::
+
+## Model {section-label="Methods"}
+
+We fit a Poisson generalized linear mixed model for pair (player $i$, referee $j$):
+
+::: keybox
+$$
+\log (\mu_{ij}) = \log(\text{games}_{ij}) + \beta_0 + \beta_1 \,\text{bias}_j + \beta_2 \,\text{skin}_i + \beta_3 \,\text{bias}_j \times \text{skin}_i + \mathbf{x}_i^\top \boldsymbol{\gamma} + u_i + v_j
+$$
+:::
+
+- We assume that the conditional distribution of the response variable (the number of cards given per pair) is Poisson, so we model the log-mean as a linear combination of our covariates.
+- $\log (\text{games}_{ij})$ forces the model to consider mean cards per game.
+- $u_i \sim N(0, \sigma^2_u)$ (player), $v_j \sim N(0, \sigma^2_v)$ (referee) are random effects to account for player- and referee-level randomness. We don't care about the values of these effects in particular.
+- $\text{bias}_j$ is the explicit or implicit bias score of referee $j$'s country.^[Bias scores are standardized.]
+- $\text{skin}_i$ is the average skin tone rating of player $i$.^[Skin tone ratings are centered.]
+- $\mathbf{x}_i$ are the player-level covariates (league country, position, height, weight).
+- We test the coefficients on $\text{bias}_j$, $\text{skin}_i$, and their interaction to determine whether there is a significant effect of a player's skin tone, or a referee's country's bias scores, on the rate of disciplinary cards given out in a pair.
+
+## Model diagnostics (explicit bias) {section-label="Results"}
+
+:::: {.columns}
+::: {.column width="50%"}
+
+```{r}
+#| fig-width: 7
+#| fig-height: 7
+#| out-height: "660px"
+rootogram_mu(mu_pois3, soccer_clean$cards)
+```
+
+:::
+::: {.column width="50%"}
+
+```{r}
+#| fig-width: 7
+#| fig-height: 3.4
+#| out-height: "325px"
+rootogram_mu(mu_pois3, soccer_clean$cards, min_k = 6) +
+  labs(title = "6+ cards")
+```
+
+```{r}
+#| fig-width: 7
+#| fig-height: 3.4
+#| out-height: "325px"
+qq_plot(resid_pois3)
+```
+
+:::
+::::
+
+## Model diagnostics (implicit bias) {section-label="Results"}
+
+:::: {.columns}
+::: {.column width="50%"}
+
+```{r}
+#| fig-width: 7
+#| fig-height: 7
+#| out-height: "660px"
+rootogram_mu(mu_pois3_iat, soccer_clean$cards)
+```
+
+:::
+::: {.column width="50%"}
+
+```{r}
+#| fig-width: 7
+#| fig-height: 3.4
+#| out-height: "325px"
+rootogram_mu(mu_pois3_iat, soccer_clean$cards, min_k = 6) +
+  labs(title = "6+ cards")
+```
+
+```{r}
+#| fig-width: 7
+#| fig-height: 3.4
+#| out-height: "325px"
+qq_plot(resid_pois3_iat)
+```
+
+:::
+::::
+
+## Model results {section-label="Results"}
+
+:::: {.columns}
+::: {.column width="50%"}
+
+```{r}
+result1 <- read.csv("../results/result1.csv")
+```
+
+
+| Term | exp(coefficient) | 95% CI | p-value |
+|:--|--:|:--|--:|
+| Explicit bias × skin tone | `r round(exp(result1$Estimate[12]), 4)` | (`r round(exp(result1$Estimate[12] - result1$Std..Error[12] * 1.96), 4)`, `r round(exp(result1$Estimate[12] + result1$Std..Error[12] * 1.96), 4)`) | `r fmt_pv(result1$Pr...z..[12])` |
+| Skin tone | `r round(exp(result1$Estimate[3]), 4)` | (`r round(exp(result1$Estimate[3] - result1$Std..Error[3] * 1.96), 4)`, `r round(exp(result1$Estimate[3] + result1$Std..Error[3] * 1.96), 4)`) | `r fmt_pv(result1$Pr...z..[3])` |
+| Explicit bias | `r round(exp(result1$Estimate[2]), 4)` | (`r round(exp(result1$Estimate[2] - result1$Std..Error[2] * 1.96), 4)`, `r round(exp(result1$Estimate[2] + result1$Std..Error[2] * 1.96), 4)`) | `r fmt_pv(result1$Pr...z..[2])` |
+
+: Explicit bias model: exp(coefficient) with 95% Wald confidence intervals and Wald p-values {#tbl-model-exp}
+
+:::
+::: {.column width="50%"}
+
+```{r}
+result2 <- read.csv("../results/result2.csv")
+```
+
+
+| Term | exp(coefficient) | 95% CI | p-value |
+|:--|--:|:--|--:|
+| Implicit bias × skin tone | `r round(exp(result2$Estimate[12]), 4)` | (`r round(exp(result2$Estimate[12] - result2$Std..Error[12] * 1.96), 4)`, `r round(exp(result2$Estimate[12] + result2$Std..Error[12] * 1.96), 4)`) | `r fmt_pv(result2$Pr...z..[12])` |
+| Skin tone | `r round(exp(result2$Estimate[3]), 4)` | (`r round(exp(result2$Estimate[3] - result2$Std..Error[3] * 1.96), 4)`, `r round(exp(result2$Estimate[3] + result2$Std..Error[3] * 1.96), 4)`) | `r fmt_pv(result2$Pr...z..[3])` |
+| Implicit bias | `r round(exp(result2$Estimate[2]), 4)` | (`r round(exp(result2$Estimate[2] - result2$Std..Error[2] * 1.96), 4)`, `r round(exp(result2$Estimate[2] + result2$Std..Error[2] * 1.96), 4)`) | `r fmt_pv(result2$Pr...z..[2])` |
+
+: Implicit bias model: exp(coefficient) with 95% Wald confidence intervals and Wald p-values {#tbl-model-imp}
+
+:::
+::::
+
+- Holding the player's skin rating at its average, and controlling for position, height, weight, and league, increasing the referee's country's explicit bias by 1 standard deviation is associated with about a 2.9% higher expected rate of cards per game, conditional on a given player and referee. The same effect for a 1 standard deviation increase in implicit bias is about a 3.6% increase.
+- Only the effect of explicit/implicit bias is significant in both models, so we do not have evidence that rated skin tone affects the average number of cards that a player receives.
+- Testing whether bias, skin tone, and the interaction are jointly significant, we get `r fmt_p(lrt_results$p_value[3])` for the explicit model and `r fmt_p(lrt_results$p_value[4])` for the implicit model.
+
+## Conclusions {section-label="Conclusions" .tight}
+
+:::: {.columns}
+::: {.column width="45%"}
+
+![](../image2.jpeg){width="100%"}
+
+:::
+::: {.column width="55%"}
+
+**Conclusions**
+
+- We do not have evidence that rated player skin tone affects the rate of cards given, even when considering the implicit or explicit bias of the referee's country.
+- We do have evidence that referees from countries with higher bias scores give yellow or red cards at higher rates, with no evidence that this differs by player skin tone.
+
+**Possible Limitations**
+
+- There is substantial missingness in the data, and league country might not sufficiently control for it.
+- The implicit and explicit bias scores are calculated at a country level, and there may be substantial variation within countries.
+- Club is not considered in this analysis, referees could have bias towards/against more prestigious clubs.
+
+:::
+::::
