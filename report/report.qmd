@@ -61,7 +61,7 @@ This article presents an analysis of players and referees in the men's top visio
 
 ## Data
 
-The data used for this analysis includes all those players from the top leagues in the 2012-2013 season. It is important to note that the data is inclusive of these players careers. That is, a player with a 10 year career as-of the 2012-2013 season has 10 years of data included in this data set.
+The data used for this analysis includes all those players from the top European leagues in the 2012-2013 season. It is important to note that the data is inclusive of these players careers. That is, a player with a 10 year career as-of the 2012-2013 season has 10 years of data included in the data set.
 
 Each case or observation is a player-referee pair, where game-level data (yellow, yellow-red, red cards given, games played within pairs, goals scored, etc.) is summarized to that pair. For this analysis, all cards are summed into a "total cards" variable.
 
@@ -73,11 +73,11 @@ Each case or observation is a player-referee pair, where game-level data (yellow
 
 The data also includes player and referee-level data. The measure of skin tone that is used is an average of 2 raters that rate a player's skin tone on a scale of 0 (lightest) to 1 (darkest) based on that player's photo. Two measures of referee bias are also included in the data, mean implicit and explicit metrics based on that referee's country. Additional player-level covariates that are included in the chosen model are league country, position, height, and weight.
 
-League country is chosen primarily as a mechanism to deal with missing data. In the uncleaned data set, there is nearly 15% missingness for for the photo ID and skin tone rating variables, but further analysis shows that the vast majority of those player-referee pairs are playing in England or France as of the 2012-2013 season. This could be due to data management regulations, or simply difficulty in obtaining the data, and for simplicity we choose to allow league country to be a covariate in the eventual model to account for this.
+League country is chosen primarily as a mechanism to deal with missing data. In the uncleaned data set, there is nearly 15% missingness for the photo ID and skin tone rating variables, but further analysis shows that the vast majority of those player-referee pairs are playing in England or France as of the 2012-2013 season. This could be due to data management regulations, or simply difficulty in obtaining the data, and for simplicity we choose to allow league country to be a covariate in the eventual model to account for this.
 
 ## Exploratory Data Analysis
 
-In @tbl-datasummary, we can see that the median player-referee pair has only played 1 game together, and so it follows that the majority of pairs have also had no cards given. Additionally, the country-level explicit and implicit bias metrics appear to have similar scales.
+In @tbl-datasummary, we can see that the median player-referee pair has only participated in opne game together, and so it follows that the majority of pairs have also had no cards given. Additionally, the country-level explicit and implicit bias metrics appear to have similar scales.
 
 | Variable | Median [IQR] |
 |:--|--:|
@@ -102,7 +102,7 @@ soccer_clean |>
   labs(x = "Implicit bias", y = "Explicit bias")
 ```
 
-We can also begin to examine the research question of this article; Do referee pairings where the player has a darker rated skin tone and the referee's country has a higher implicit or explicit bias score tend to have higher rates of cards given? In @fig-rates-explicit and @fig-rates-implicit, we can see a set of bar charts that separates referees into 3 groups, those with bias measures below .5 standard deviations below the mean, within .5 standard deviations of the mean, and above .5 standard standard deviations above the mean. Players are then separated into 3 similar categories based on their rated skin tone. Then, within the 9 results combinations of player-referee pairs, total cards is divided by total games. 
+We can also begin to examine the research question of this article; do referee pairings where the player has a darker rated skin tone and the referee's country has a higher implicit or explicit bias score tend to have higher rates of cards given? In @fig-rates-explicit and @fig-rates-implicit, we can see a set of bar charts that separates referees into 3 groups, those with bias measures below .5 standard deviations below the mean, within .5 standard deviations of the mean, and above .5 standard standard deviations above the mean. Players are then separated into 3 similar categories based on their rated skin tone. Then, within the 9 resulting combinations of player-referee pairs, total cards is divided by total games. 
 
 ```{r}
 #| label: fig-rates-explicit
@@ -162,18 +162,20 @@ We also include an "interaction term" between bias and skin tone. This allows us
 
 : Implicit bias model. {#tbl-implicit}
 
-We have that holding the player’s skin rating at its average, and controlling for position, height, weight, and league, increasing the referee’s country’s explicit bias by 1 standard deviation is associated with about a 2.9% higher expected rate of cards per game, conditional on a given player and referee. The same effect for a 1 standard deviation increase in implicit bias is about a 3.6% increase. Only the effect of explicit and implicit bias is significant in both models, so we do not have evidence that rated skin tone affects the average number of cards that a player receives. This seems to align with the work done in exploratory analysis, which shows that bias increases the propopensity of referees to give out disciplinary cards regardless of the skin tone of the offending player.
+We have that holding the player’s skin rating at its average, and controlling for position, height, weight, and league, increasing the referee’s country’s explicit bias by 1 standard deviation is associated with about a 2.9% higher expected rate of cards per game, conditional on a given player and referee. The same effect for a 1 standard deviation increase in implicit bias is about a 3.6% increase. Only the effect of explicit and implicit bias is significant in both models, so we do not have evidence that rated skin tone affects the average number of cards that a player receives. This seems to align with the work done in exploratory analysis, which shows that bias increases the propensity of referees to give out disciplinary cards regardless of the skin tone of the offending player.
 
 ## Conclusion
 
 We do not have evidence that rated player skin tone affects the rate of cards given, even when considering the implicit or explicit bias of the referee’s country. However, we do have evidence that referees from countries with higher bias scores give yellow or red cards at higher rates, with no evidence that this differs by player skin tone.
 
-There are also possible limitations to this analysis. First, there is substantial missingness in the data, and league country might not sufficiently control for it. Second, the implicit and explicit bias scores are calculated at a country level, and there may be substantial variation within countries. And finally, club is not considered in this analysis (as only club as of the 2012-2013 season is included in the data set), and referees could have bias towards/against certain clubs with which they have history.
+There are also possible limitations to this analysis. First, there is substantial missingness in the data, and league country might not sufficiently control for it. Second, the implicit and explicit bias scores are calculated at a country level, and there may be substantial variation within countries. Finally, club is not considered in this analysis (as only club as of the 2012-2013 season is included in the data set), and referees could have bias towards or against certain clubs with which they have history.
 
-## Repo and Acknowledgements
+## Code Repo and Acknowledgements
 
 ```{=typst}
 #set text(size: 8.5pt)
 ```
 
-1. Lorem, I. and Dolor, S. (2018) Sit amet consectetur adipiscing elit. *Journal of Lorem Ipsum*, **1**, 1–10.
+The code repo for this analysis is located [here](https://github.com/hatalan/sta712-project). 
+
+Claude Opus 5.5 was used for assistance during this assignment for help with R coding (`tidyverse` and `naniar` packages primarily). An example of a prompt used for this purpose is "How do I see summary statistics of other variables by missingness in a particular variable?". Opus 5.5 is also used generatively for assistance with formatting. An example prompt for this use-case is "What are options for using Quarto to create a magazine-style article?", and "Create a template Typst document of a 3-page magazine article applicable to my use-case with gibberish". All writing and analysis is my own.
